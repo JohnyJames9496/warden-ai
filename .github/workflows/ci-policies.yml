@@ -29,14 +29,23 @@ jobs:
           chmod +x opa
           sudo mv opa /usr/local/bin/opa
 
+      # --ignore="k8s" excludes policies/k8s/ from the loader's recursive
+      # walk. Without it, opa check/opa test try to load
+      # policies/k8s/deployment.yaml and policies/k8s/service.yaml as DATA
+      # (OPA's loader treats any .yaml/.json under the given path as a data
+      # document, same as protected.json) — two plain Kubernetes manifests
+      # both declaring a top-level `kind:` scalar with different values can't
+      # merge into one data tree, which is exactly the merge error this
+      # produced. protected.json still loads fine; it's the only YAML/JSON in
+      # policies/ that's actually meant to be OPA data.
       - name: opa check (syntax + strict mode)
-        run: opa check --strict policies/
+        run: opa check --strict --ignore="k8s" policies/
 
       # Runs remediation_test.rego against remediation.rego — covers protected
       # namespaces, min/max replica bounds, confidence thresholds. This is the
       # fastest and cheapest test in the whole pipeline; keep it green always.
       - name: opa test
-        run: opa test policies/ -v
+        run: opa test policies/ -v --ignore="k8s"
 
   docker-build:
     needs: opa-test
