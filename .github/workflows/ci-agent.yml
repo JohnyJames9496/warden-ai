@@ -1,0 +1,84 @@
+name: Agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - "policies/client.py"
+      - ".github/workflows/ci-agent.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - "policies/client.py"
+      - ".github/workflows/ci-agent.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.17"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # No agent/tests/ exists yet (flagged in decisions-and-learnings.md). This at
+      # least catches import-time errors (e.g. the module-level kube-config-load
+      # class of bug already fixed once in tools.py) before they reach the image.
+      - name: Import sanity check
+        run: uv run python -c "import graph, schemas, tools, main"
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t agent:ci -f agent/Dockerfile .
+
+      # Dockerfile COPYs policies/client.py and agent/rag/ by name; a forgotten
+      # addition here is exactly the class of bug that broke the dashboard image
+      # (see ci-dashboard-backend.yml). Catch it the same way: import everything
+      # the image is supposed to contain, without needing a live LLM/Chroma/OPA.
+      - name: Image contains all modules it needs
+        run: docker run --rm agent:ci python -c "import graph, schemas, tools, main, rag.ingest, rag.retriever, rag.store"
+
+      # This import check does NOT run the image's real startup command.
+      # entrypoint.sh (the Dockerfile's actual CMD) calls ingest_runbooks() on
+      # every boot, which can fail for real reasons an import check can't see:
+      # an empty/missing runbooks/*.md folder, a broken chromadb embedding
+      # call, or ingest_runbooks()'s own `raise RuntimeError` on an empty
+      # collection. None of that is exercised above. No secrets are needed to
+      # boot it: build_graph() only wires the graph together, and the real
+      # ChatGroq client is constructed lazily inside the diagnose node on each
+      # /diagnose request, not at startup — confirmed in graph.py/main.py, so
+      # GROQ_API_KEY is not required just to reach /healthz.
+      - name: Image actually boots via its real entrypoint.sh
+        run: |
+          docker run -d --name ci-agent -p 8001:8001 agent:ci
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8001/healthz; then exit 0; fi
+            sleep 2
+          done
+          echo "Agent never became healthy — dumping logs:"
+          docker logs ci-agent
+          exit 1

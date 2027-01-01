@@ -1,0 +1,49 @@
+name: Dashboard Frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dashboard/frontend/**"
+      - ".github/workflows/ci-dashboard-frontend.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "dashboard/frontend/**"
+      - ".github/workflows/ci-dashboard-frontend.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard/frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: dashboard/frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      # No test runner (vitest/jest) is set up yet — flag that, don't fake a
+      # test step. `vite build` still catches real breakage: unresolved
+      # imports, JSX syntax errors, bad env var usage at build time.
+      - name: Build
+        run: pnpm build

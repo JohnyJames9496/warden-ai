@@ -1,0 +1,126 @@
+name: Dashboard Backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dashboard/backend/**"
+      - ".github/workflows/ci-dashboard-backend.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "dashboard/backend/**"
+      - ".github/workflows/ci-dashboard-backend.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard/backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.17"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Ruff
+        run: uv run ruff check .
+
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard/backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.17"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # conftest.py forces DATABASE_URL=sqlite:// before any backend import,
+      # so tests never touch a real database — no Postgres service needed here.
+      - name: Run tests
+        run: uv run pytest -q --cov=backend --cov-report=term-missing
+
+      # Alembic migrations are only ever run by hand on EC2 today. Replay them
+      # from empty against a throwaway Postgres so a bad migration (wrong
+      # column type, missing downgrade, out-of-order revision) fails in CI
+      # instead of on the EC2 box.
+      - name: Alembic upgrade head (fresh Postgres)
+        env:
+          DATABASE_URL: postgresql+psycopg://warden:warden@localhost:5432/warden
+        run: |
+          docker run -d --name ci-pg -e POSTGRES_USER=warden -e POSTGRES_PASSWORD=warden \
+            -e POSTGRES_DB=warden -p 5432:5432 postgres:16-alpine
+          for i in $(seq 1 20); do docker exec ci-pg pg_isready -U warden && break; sleep 1; done
+          uv run alembic upgrade head
+          docker rm -f ci-pg
+
+  docker-build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t dashboard-backend:ci dashboard/backend
+
+      # REGRESSION GUARD: security/dashboard.py does `import httpx2 as httpx`.
+      # httpx2 is only listed under [dependency-groups] dev in pyproject.toml,
+      # and the Dockerfile builds with `uv sync --frozen --no-dev`, so the
+      # production image is missing it. `docker build` succeeds either way —
+      # only running the image proves it. This step is EXPECTED TO FAIL until
+      # that import is fixed to `import httpx` and httpx moved into
+      # [project.dependencies]; do not silence or remove it to make CI green,
+      # fix the import instead.
+      #
+      # Uses a real Postgres, not sqlite, as DATABASE_URL: db/session.py's
+      # engine is built with pool_size=/max_overflow=, which SQLite's pool
+      # rejects outright (confirmed: raises TypeError at import time) — a
+      # sqlite DSN here would crash the container for an unrelated reason
+      # and give a false read on the httpx2 check this step exists for.
+      - name: Image actually boots (catches the httpx2 prod-import bug)
+        run: |
+          docker network create ci-net
+          docker run -d --name ci-pg --network ci-net \
+            -e POSTGRES_USER=warden -e POSTGRES_PASSWORD=warden -e POSTGRES_DB=warden \
+            postgres:16-alpine
+          for i in $(seq 1 20); do docker exec ci-pg pg_isready -U warden && break; sleep 1; done
+
+          docker run -d --name ci-dashboard-backend --network ci-net \
+            -e DATABASE_URL=postgresql+psycopg://warden:warden@ci-pg:5432/warden \
+            -e INTERNAL_API_KEY=ci-test \
+            -p 8000:8000 dashboard-backend:ci
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8000/healthz; then exit 0; fi
+            sleep 1
+          done
+          echo "Backend never became healthy — dumping logs:"
+          docker logs ci-dashboard-backend
+          exit 1

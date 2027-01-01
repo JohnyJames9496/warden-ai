@@ -1,0 +1,64 @@
+name: Policies (OPA)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "policies/**"
+      - ".github/workflows/ci-policies.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "policies/**"
+      - ".github/workflows/ci-policies.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  opa-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install OPA
+        run: |
+          curl -L -o opa https://openpolicyagent.org/downloads/v1.3.0/opa_linux_amd64_static
+          chmod +x opa
+          sudo mv opa /usr/local/bin/opa
+
+      - name: opa check (syntax + strict mode)
+        run: opa check --strict policies/
+
+      # Runs remediation_test.rego against remediation.rego — covers protected
+      # namespaces, min/max replica bounds, confidence thresholds. This is the
+      # fastest and cheapest test in the whole pipeline; keep it green always.
+      - name: opa test
+        run: opa test policies/ -v
+
+  docker-build:
+    needs: opa-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t policies:ci policies
+
+      # Boot the real OPA server image with the real policy bundle and ask it
+      # a real question — catches a policy that passes opa test but is
+      # unreachable from /v1/data/<package> (e.g. wrong package name, bad
+      # bundle path) the way policies/client.py actually calls it.
+      - name: OPA server answers a real query
+        run: |
+          docker run -d --name ci-opa -p 8181:8181 policies:ci
+          for i in $(seq 1 15); do curl -sf http://localhost:8181/health && break; sleep 1; done
+          curl -sf -X POST http://localhost:8181/v1/data/warden/remediation/allow \
+            -H "Content-Type: application/json" \
+            -d '{"input": {"action": "restart", "namespace": "kube-system", "target": "x", "confidence": 0.9}}' \
+            | tee /dev/stderr | grep -q '"result":false'
+          docker rm -f ci-opa

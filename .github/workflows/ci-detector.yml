@@ -37,6 +37,16 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      # Was previously just `uv sync` with nothing after it — this job built
+      # and installed dependencies but never actually checked the code at
+      # all. There's also no detector/tests/ directory yet, despite
+      # pyproject.toml declaring testpaths = ["tests"], so `pytest` has
+      # nothing to run until that's added. This import check is the cheapest
+      # real signal available right now: it catches a broken import/syntax
+      # error before merge instead of first finding out at deploy time.
+      - name: Import sanity check
+        run: uv run python -c "import main"
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
@@ -46,3 +56,19 @@ jobs:
 
       - name: Build image
         run: docker build -t detector:ci detector
+
+      # Was previously build-only, never run. Boots the real image via its
+      # actual CMD and hits /healthz — same pattern as ci-agent.yml and
+      # ci-dashboard-backend.yml. No secrets needed: AGENT_URL, DASHBOARD_URL
+      # and INTERNAL_API_KEY all have safe defaults in main.py, and /healthz
+      # doesn't call out to either of those URLs.
+      - name: Image actually boots
+        run: |
+          docker run -d --name ci-detector -p 8000:8000 detector:ci
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8000/healthz; then exit 0; fi
+            sleep 1
+          done
+          echo "Detector never became healthy — dumping logs:"
+          docker logs ci-detector
+          exit 1
