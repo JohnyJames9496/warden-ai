@@ -73,10 +73,22 @@ jobs:
       # not a real problem with the file. kubeconform already checks it
       # structurally above; that's the right amount of checking for a file
       # that rarely changes.
+      #
+      # No -n flag on any of these: unlike release.yaml (which hardcodes no
+      # namespace at all, so -n warden-demo above is required), every object
+      # in Warden's own manifests already declares its own namespace
+      # explicitly. executor/k8s/rbac.yaml in particular mixes two on
+      # purpose — its ServiceAccount lives in warden-system with the pod,
+      # but its Role/RoleBinding live in warden-demo, where the executor
+      # actually needs permission to act — so forcing a single -n onto that
+      # file breaks the two objects that don't match it. Confirmed this with
+      # a real dry-run before relying on it: passing -n here is both
+      # unnecessary (every object already has a namespace) and actively
+      # wrong for that one file.
       - name: Server-side dry-run — Warden's own manifests
         run: |
           kubectl apply -f cluster/rbac/executor-rbac.yml --dry-run=server
-          kubectl apply -n warden-system -f agent/k8s/rbac.yaml -f agent/k8s/deployment.yaml -f agent/k8s/service.yaml --dry-run=server
-          kubectl apply -n warden-system -f detector/k8s/receiver.yaml --dry-run=server
-          kubectl apply -n warden-system -f executor/k8s/rbac.yaml -f executor/k8s/deployment.yaml --dry-run=server
-          kubectl apply -n warden-system -f policies/k8s/deployment.yaml -f policies/k8s/service.yaml --dry-run=server
+          kubectl apply -f agent/k8s/rbac.yaml -f agent/k8s/deployment.yaml -f agent/k8s/service.yaml --dry-run=server
+          kubectl apply -f detector/k8s/receiver.yaml --dry-run=server
+          kubectl apply -f executor/k8s/rbac.yaml -f executor/k8s/deployment.yaml --dry-run=server
+          kubectl apply -f policies/k8s/deployment.yaml -f policies/k8s/service.yaml --dry-run=server
