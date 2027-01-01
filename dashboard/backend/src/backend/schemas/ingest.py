@@ -1,9 +1,10 @@
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel
 
 from backend.models.enums import ActionType
 
-from typing import Literal
 
 class AlertEventIn(BaseModel):
     event: Literal["alert_fired", "alert_resolved"]

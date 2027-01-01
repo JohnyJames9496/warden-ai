@@ -1,8 +1,9 @@
-from fastapi import APIRouter,Depends
+from fastapi import APIRouter, Depends
 
-from backend.api.v1 import audit, health, incidents, overview, slack,internal
+from backend.api.v1 import audit, health, incidents, internal, overview, slack
 from backend.config import get_settings
 from backend.security.dashboard import require_dashboard_auth, require_internal_key
+
 api_router = APIRouter()
 
 # Root health check

@@ -10,8 +10,8 @@ from backend.schemas.approval import (
     ApproveRequest,
     RejectRequest,
 )
-from backend.security.dashboard import require_approver
 from backend.schemas.incident import IncidentDetailOut, IncidentListOut
+from backend.security.dashboard import require_approver
 from backend.services import approval_service, incident_service
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])

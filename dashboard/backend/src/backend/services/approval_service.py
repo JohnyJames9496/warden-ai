@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from backend.core.errors import ConflictError, PolicyDeniedError
 from backend.models import (
-    ActionStatus,
     ApprovalRequest,
     ApprovalStatus,
     AuditLogEntry,

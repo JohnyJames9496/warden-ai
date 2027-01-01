@@ -2,8 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.db.session import get_db
-from backend.schemas.ingest import AlertEventIn,DiagnosisEventIn
-from backend.services.ingest import ingest_alert,record_diagnosis
+from backend.schemas.ingest import AlertEventIn, DiagnosisEventIn
+from backend.services.ingest import ingest_alert, record_diagnosis
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 

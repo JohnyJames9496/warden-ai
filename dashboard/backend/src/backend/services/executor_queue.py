@@ -222,7 +222,7 @@ def start_sync_loop(
             try:
                 with session_factory() as db:
                     sync_executions(db)
-            except Exception as exc:  # database hiccup: try again next tick
+            except Exception as exc:  # noqa: BLE001 - database hiccup: try again next tick
                 logger.warning("executor_sync_failed", error=str(exc))
 
     thread = threading.Thread(target=loop, name="executor-sync", daemon=True)

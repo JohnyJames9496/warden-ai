@@ -1,11 +1,17 @@
-from datetime import datetime, timezone
+import re
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-import re
+
 from backend.models.audit import AuditLogEntry
-from backend.models.enums import ApprovalStatus,IncidentSeverity, IncidentStatus, PolicyVerdict,ActionType
-from backend.services.auto_execute import try_auto_execute
+from backend.models.enums import (
+    ActionType,
+    ApprovalStatus,
+    IncidentSeverity,
+    IncidentStatus,
+    PolicyVerdict,
+)
 from backend.models.incident import (
     AgentDecision,
     ApprovalRequest,
@@ -13,8 +19,10 @@ from backend.models.incident import (
     Incident,
     PolicyCheck,
 )
-from backend.schemas.ingest import IngestPayload,DiagnosisIn,PolicyIn
+from backend.schemas.ingest import DiagnosisIn, IngestPayload, PolicyIn
 from backend.services import executor_queue
+from backend.services.auto_execute import try_auto_execute
+
 POD_RE = re.compile(r"Pod (\S+?)-[a-z0-9]{8,10}-[a-z0-9]{5}\b")
 DEFAULT_NAMESPACE = "warden-demo"
 
@@ -88,7 +96,7 @@ def ingest(db: Session, payload: IngestPayload) -> Incident:
         if i.burn is not None:
             inc.burn = i.burn
         if status == IncidentStatus.resolved:
-            inc.resolved_at = i.resolved_at or datetime.now(timezone.utc)
+            inc.resolved_at = i.resolved_at or datetime.now(UTC)
         else:
             inc.resolved_at = None
 
@@ -164,7 +172,7 @@ def ingest_alert(db: Session, e) -> Incident:
             slo=e.slo,
             burn=e.burn,
             started_at=e.started_at,
-            resolved_at=(e.resolved_at or datetime.now(timezone.utc)) if resolved else None,
+            resolved_at=(e.resolved_at or datetime.now(UTC)) if resolved else None,
         )
         db.add(inc)
         db.flush()
@@ -177,7 +185,7 @@ def ingest_alert(db: Session, e) -> Incident:
             # while the executor is working, it decides when the incident is resolved
             if inc.status != IncidentStatus.remediating:
                 inc.status = IncidentStatus.resolved
-                inc.resolved_at = e.resolved_at or datetime.now(timezone.utc)
+                inc.resolved_at = e.resolved_at or datetime.now(UTC)
         elif inc.status == IncidentStatus.resolved:   # re-fired after resolve
             pending = db.scalar(
                 select(ApprovalRequest.id).where(
